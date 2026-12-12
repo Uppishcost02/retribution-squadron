@@ -1,4 +1,17 @@
 import {
+  checkConfig,
+  certificateMap,
+  admin,
+  blocked,
+  ranks,
+  reservist,
+  order,
+  rankKey,
+  ranked,
+  protectedRole,
+  validateHierarchy,
+} from "./hierarchy.mjs";
+import {
   Client,
   GatewayIntentBits as G,
   PermissionsBitField as P,
@@ -34,14 +47,14 @@ const env = process.env;
 const live = env.RSQ_LIVE === "true",
   enforce = live && env.RSQ_ENFORCE === "true";
 const limit = Number(env.RSQ_DAYS || 30);
+// This server uses the ranks themselves for eligibility.
 const options = {
-  active: env.RSQ_ACTIVE_ROLE,
-  inactive: env.RSQ_INACTIVE_ROLE,
+  inactive: reservist,
   strip: list(env.RSQ_STRIP),
-  ranks: JSON.parse(env.RSQ_RANKS || "{}"),
-  certs: JSON.parse(env.RSQ_CERTS || "{}"),
+  ranks,
+  certs: certificateMap(env.RSQ_CERTS),
 };
-const order = list(env.RSQ_RANK_ORDER).map(Number);
+const staffRole = admin;
 const exempt = list(env.RSQ_EXEMPT);
 async function rows(table, fields) {
   const all = [];
@@ -58,18 +71,16 @@ async function rows(table, fields) {
 }
 const noPing = { parse: [] };
 export async function start(store) {
-  if (
-    !env.RSQ_TOKEN ||
-    !env.RSQ_GUILD ||
-    !env.RSQ_ACTIVE_ROLE ||
-    !env.RSQ_STAFF_ROLE ||
-    !Number.isInteger(limit) ||
-    limit < 17 ||
-    (env.RSQ_ENFORCE === "true" && (!live || !options.inactive)) ||
-    (live && !env.RSQ_LOG)
-  )
+  const issues = checkConfig(env);
+  if (!options.certs)
+    issues.push("RSQ_CERTS must be a JSON object with quoted Discord IDs");
+  if (issues.length) {
+    console.error("RSQ configuration:", issues.join(" / "));
     throw new Error("Invalid configuration");
+  }
+  console.info("RSQ starting", { live, enforce });
   const client = new Client({
+    presence: { status: "online" },
     intents: [
       G.Guilds,
       G.GuildMembers,
@@ -112,15 +123,16 @@ export async function start(store) {
     previous = 0;
   });
   client.on("error", report);
-  const staff = (m) =>
-    m.id === guild.ownerId || m.roles.cache.has(env.RSQ_STAFF_ROLE);
+  const staff = (m) => m.id === guild.ownerId || m.roles.cache.has(staffRole);
   const protectedMember = (m) =>
+    protectedRole(m.roles.cache) ||
     staff(m) ||
     m.permissions.has(P.Flags.Administrator) ||
     exempt.includes(m.id);
   async function sync(member, p, key, dt, now) {
     let m = store.get(key) || { idle: 0, joined: now };
-    const initial = m.profile;
+    const initial =
+      typeof m.profile?.rank_id === "number" ? undefined : m.profile;
     // A returning session must not count a long gap in observation.
     if (m.observed && now - m.observed > 180000) dt = 0;
     m.observed = now;
@@ -128,8 +140,23 @@ export async function start(store) {
     m.discord = member.id;
     const immune = protectedMember(member) || p.role_id === ctx.admin;
     const canObserve =
-      member.roles.cache.has(options.active) || m.inactive || m.restore;
-    if (!canObserve) return;
+      ranked(member.roles.cache) ||
+      protectedRole(member.roles.cache) ||
+      staff(member) ||
+      m.inactive ||
+      m.restore;
+    if (!canObserve) {
+      links.delete(member.id);
+      return;
+    }
+    // Never replace a Discord rank or restrict a member based on an unknown website rank.
+    const mapped = rankKey(p.rank?.name);
+    const skipAutomation = immune || !mapped || !member.manageable;
+    if (!immune && !mapped && !m.unmatched)
+      console.warn("RSQ skipped unmapped website rank for member", p.id);
+    m.unmatched = !mapped;
+    const profile = { ...p, rank_id: mapped };
+
     links.set(member.id, key);
     const voice = member.voice.channelId;
     if (voice && voice !== guild.afkChannelId) m = touch(m, now, "voice");
@@ -139,9 +166,9 @@ export async function start(store) {
       )
     )
       m = touch(m, now, "Star Citizen");
-    if (m.leaveUntil > now || immune) m.idle = 0;
+    if (m.leaveUntil > now || skipAutomation) m.idle = 0;
     else if (!m.inactive) m.idle += dt;
-    const result = decision(m, { now, limit, exempt: immune, enforce });
+    const result = decision(m, { now, limit, exempt: skipAutomation, enforce });
     if (result === "preview" && !m.previewed) {
       console.info("RSQ inactivity candidate", p.id);
       m.previewed = true;
@@ -150,7 +177,7 @@ export async function start(store) {
     if (warn && live) m.warned = result;
     const isNew = result === "inactive";
     if (isNew) m.inactive = true;
-    m.profile = { rank_id: p.rank_id, certs: p.certs };
+    m.profile = { rank_id: mapped, certs: p.certs };
     store.set(key, m);
     if (!live) return;
     if (warn || isNew) {
@@ -166,13 +193,13 @@ export async function start(store) {
       );
     }
     if (!m.inactive && initial)
-      for (const title of changes(initial, p, order))
+      for (const title of changes(initial, profile, order))
         await send(
           env.RSQ_AWARDS,
           `🎖️ Congratulations <@${member.id}>! **${title}**`,
         ).catch(report);
-    if (immune || (!enforce && m.inactive)) return;
-    const plan = rolePlan(member.roles.cache, p, {
+    if (skipAutomation || (!enforce && m.inactive)) return;
+    const plan = rolePlan(member.roles.cache, profile, {
       ...options,
       restricted: m.inactive,
     });
@@ -186,10 +213,21 @@ export async function start(store) {
     )
       return;
     if (store.get(key).inactive !== m.inactive) return;
-    for (const id of plan.remove)
-      await member.roles.remove(id, "RSQ role reconciliation");
-    for (const id of plan.add)
-      await member.roles.add(id, "RSQ role reconciliation");
+    // Never send a role edit for a protected ID or a protected member.
+    for (const [action, ids] of [
+      ["remove", plan.remove],
+      ["add", plan.add],
+    ]) {
+      for (const id of ids) {
+        if (
+          blocked.includes(id) ||
+          protectedMember(member) ||
+          !member.manageable
+        )
+          return;
+        await member.roles[action](id, "RSQ role reconciliation");
+      }
+    }
     if (m.restore) store.set(key, { ...store.get(key), restore: false });
     await audit(
       `<@${member.id}> · removed ${plan.remove.join(", ") || "none"} · added ${plan.add.join(", ") || "none"}`,
@@ -248,7 +286,7 @@ export async function start(store) {
       const key = links.get(i.user.id);
       if (!key)
         return await reply(
-          "Link your website account and ask staff to verify your active role.",
+          "Link your website account and ask staff to verify your rank.",
         );
       const u = await db.getUserById(Number(key.slice(7)));
       if (
@@ -260,11 +298,13 @@ export async function start(store) {
         return await reply("Account unavailable.");
       const m = store.get(key);
       if (
-        !i.member.roles.cache.has(options.active) &&
+        !ranked(i.member.roles.cache) &&
+        !protectedRole(i.member.roles.cache) &&
+        !staff(i.member) &&
         !m.inactive &&
         !m.restore
       )
-        return await reply("Active role required.");
+        return await reply("An RSQ rank is required.");
       const name = i.commandName;
       const status = (s) =>
         `${s.inactive ? "Inactive" : "Active"} · ${Math.floor(s.idle / day)} observed days idle · Last signal: ${s.last ? new Date(s.last).toISOString() + " " + s.signal : "none"} · Leave: ${s.leaveUntil > Date.now() ? new Date(s.leaveUntil).toISOString() : "none"} · Request: ${s.request || "none"}`;
@@ -332,39 +372,46 @@ export async function start(store) {
     }
   });
   client.once("clientReady", async () => {
+    let stage = "guild lookup (check RSQ_GUILD and bot invitation)";
     try {
       guild = await client.guilds.fetch(env.RSQ_GUILD);
       ctx.guild = guild;
+      stage = "role hierarchy";
       await guild.roles.fetch();
       const ids = [
-        options.active,
-        options.inactive,
-        ...Object.values(options.ranks),
+        ...Object.values(ranks),
+        reservist,
         ...Object.values(options.certs),
         ...options.strip,
-      ].filter(Boolean);
-      if (
-        !guild.roles.cache.has(env.RSQ_STAFF_ROLE) ||
-        env.RSQ_STAFF_ROLE === guild.id ||
-        new Set(ids).size !== ids.length
-      )
+      ];
+      const issue = validateHierarchy(guild, ids);
+      if (issue) {
+        console.error("RSQ hierarchy:", issue);
         throw Error("Invalid roles");
+      }
       for (const id of ids) {
         const r = guild.roles.cache.get(id);
         if (
           !r ||
           id === guild.id ||
-          id === env.RSQ_STAFF_ROLE ||
+          blocked.includes(id) ||
           !r.editable ||
           r.permissions.any([
             P.Flags.Administrator,
             P.Flags.ManageRoles,
             P.Flags.ManageGuild,
           ])
-        )
+        ) {
+          console.error(
+            "RSQ check role position, Manage Roles and sensitive permissions for",
+            id,
+          );
           throw Error("Unsafe role mapping");
+        }
       }
+      stage = "member list (check Server Members and Presence intents)";
       await guild.members.fetch({ withPresences: true });
+      stage = "log channel (check RSQ_LOG and Send Messages)";
       if (live)
         await send(
           env.RSQ_LOG,
@@ -372,14 +419,24 @@ export async function start(store) {
             (enforce ? "enabled" : "disabled") +
             ".",
         );
+      stage = "registering slash commands";
       for (const command of commands) await guild.commands.create(command);
       await tick();
       setInterval(tick, 60000);
       console.info("RSQ ready", { live, enforce });
     } catch (e) {
+      console.error("RSQ stopped during", stage);
       report(e);
       await client.destroy();
     }
   });
-  await client.login(env.RSQ_TOKEN);
+  try {
+    await client.login(env.RSQ_TOKEN.trim());
+  } catch (error) {
+    console.error(
+      "RSQ Discord login failed. Check RSQ_TOKEN and privileged intents.",
+    );
+    report(error);
+    throw error;
+  }
 }

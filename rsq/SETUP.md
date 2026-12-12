@@ -17,7 +17,7 @@ Build with Node 24.22.3 or newer on the Node 24 line, install dev dependencies a
 
 In the [Discord Developer Portal](https://discord.com/developers/applications) create a bot application for RSQ Command. A separate bot avoids competing with another integration. Enable Server Members Intent and Presence Intent. Message Content is unnecessary. Invite the bot with bot and applications.commands scopes. Give View Channels, Send Messages, Manage Roles and Manage Channels where needed. Use channel overrides to limit management to the operations category. No Administrator permission is needed.
 
-Enable Discord Developer Mode and copy IDs as text. Create Active, Inactive and Command Staff roles. Put Command Staff above the bot and managed roles below it. Give Active to members you want tracked. Keep inactive members able to run commands in a help channel. Hide restricted channels from everyone except appropriate member roles. Discord permissions are additive, so check other access-granting roles too.
+Assign the bot its own role. All bot roles must sit below Director and Admin and the highest bot role must sit above each managed rank and Reservist. Director and Admin are protected. Only Admin and the owner have staff commands. Allies and Visitor are never managed. Keep an accessible help channel for reservists.
 
 Use a private audit channel, a members-only news channel, a recognition channel and a dedicated members-only voice category. All four voice rooms inherit the same access, including the room called Command. Restrict that category appropriately. Avoid mapping any managed role through My RSI Org's other two-way Discord sync. Never map a rank or certificate to a role with staff or sensitive permissions.
 
@@ -32,9 +32,7 @@ RSQ_ENFORCE=false
 RSQ_DIR=/data/rsq
 RSQ_TOKEN=
 RSQ_GUILD=
-RSQ_ACTIVE_ROLE=
-RSQ_INACTIVE_ROLE=
-RSQ_STAFF_ROLE=
+RSQ_ROLE_IDS=
 RSQ_LOG=
 RSQ_NEWS=
 RSQ_AWARDS=
@@ -42,19 +40,17 @@ RSQ_VOICE_CATEGORY=
 RSQ_DAYS=30
 RSQ_EXEMPT=
 RSQ_STRIP=
-RSQ_RANK_ORDER=
-RSQ_RANKS={}
 RSQ_CERTS={}
 ```
 
 - RSQ_GUILD is the Discord server ID. RSQ_LOG is required for live mode. RSQ_NEWS, RSQ_AWARDS and RSQ_VOICE_CATEGORY each enable one optional feature.
-- RSQ_EXEMPT accepts comma-separated Discord **user** IDs. Server owner, Discord administrators, staff and website system admins are exempt from automatic role changes and inactivity enforcement. Staff must also have Active and a linked, non-client website account to use the staff commands.
-- RSQ_STRIP accepts extra Discord **role** IDs to revoke on inactivity. They stay removed after recovery until leadership grants them manually. Keep IDs distinct across all mappings. Do not assign the same role as both Active and a mapped rank.
-- Read website IDs with `select id,name from public.ranks order by id;` and `select id,name from public.certifications order by id;` in Supabase. Set RSQ_RANK_ORDER from lowest to highest website rank ID, for example `4,7,9`. This is required for promotion detection. A first assignment to a configured rank also counts. RSQ_RANKS and RSQ_CERTS map website IDs to Discord role IDs, for example `{"4":"123456789012345678"}`. Never use example IDs as real mappings. Certificate shout-outs work even without a role map.
+- RSQ_EXEMPT accepts comma-separated Discord user IDs. Link accounts using website Discord sign-in. Owners, admins, directors and exempt users are protected from automated restrictions.
+- RSQ_STRIP accepts extra role IDs to remove on inactivity. They stay removed after recovery. Keep all role IDs distinct.
+- RSQ_ROLE_IDS is a single comma-separated line of 12 distinct Discord IDs. Use this exact order — Director, Admin, bot role, Reservist, Allies, Visitor, Recruit, Squadmate, Senior Squadmate, Officer, First Officer, Fleet Commander. Keep all IDs as digits. This replaces RSQ_ACTIVE_ROLE, RSQ_INACTIVE_ROLE, RSQ_STAFF_ROLE, RSQ_RANKS and RSQ_RANK_ORDER. The final six names are matched to website ranks ignoring case, spaces, underscores and hyphens. Unknown website ranks skip automation. RSQ_CERTS maps website certification IDs to quoted Discord role IDs in a JSON object.
 
 ## 4. Test and enable
 
-1. Have a test member sign into My RSI Org with Discord, promote them above Client, assign Active in Discord and enable Warehouse in My RSI Org. Confirm `/activity` works after a minute. Preview registers guild commands and tracks activity locally. It does not send announcements, change roles or write warehouse transactions.
+1. Have a test member sign into My RSI Org with Discord, promote them above Client, assign one of the six ranks in Discord and enable Warehouse in My RSI Org. Confirm `/activity` works after a minute. Preview registers guild commands and tracks activity locally. It does not send announcements, change roles or write warehouse transactions.
 2. Set RSQ_LIVE=true in staging. This enables real changes including **mapped rank and certificate reconciliation**. Review permissions, role hierarchy and mappings first. The bot compares member snapshots every minute. Existing awards establish a baseline. Brief changes between polls can be missed.
 3. Test one new Member announcement using the Discord checkbox. It adds a visible [Discord] title prefix. Only new eligible notices since the first live scan are posted, once per ID. Text is capped at 1,950 characters and mass mentions are suppressed. Confirm the correct audience. Test a rank change and certificate assignment.
 4. Schedule an ordinary clearance-zero, non-joint operation in My RSI Org. Staging, Command, Alpha and Bravo open 30 minutes early. An Active operation remains open until concluded. Scheduled operations without an end fall back to six hours after start. Discord scheduled external events without an existing voice channel also qualify. Avoid scheduling the same event twice. Cleanup waits 15 minutes after the end is detected and skips occupied or moved rooms. Only recorded bot-created channel IDs in that category qualify.
@@ -92,7 +88,7 @@ For emergency recovery set RSQ_ENFORCE=false and redeploy to lift the website ga
 npm ci
 $env:NODE_OPTIONS="--max-old-space-size=6144"
 npm run build
-node --test rsq/verify.mjs
+node --test rsq/verify.mjs rsq/check-hierarchy.mjs
 npm test -- tests/cov-db-warehouse-stock.test.ts tests/cov3-actions-logistics-warehouse.test.ts tests/sec-warehouse.test.ts tests/cov3-actions-core-auth.test.ts tests/sec-authz-core.test.ts
 ```
 
