@@ -2,7 +2,6 @@ import {
   checkConfig,
   certificateMap,
   admin,
-  blocked,
   ranks,
   reservist,
   order,
@@ -10,6 +9,8 @@ import {
   ranked,
   protectedRole,
   validateHierarchy,
+  roleMode,
+  manualRank,
 } from "./hierarchy.mjs";
 import {
   Client,
@@ -199,8 +200,30 @@ export async function start(store) {
           `🎖️ Congratulations <@${member.id}>! **${title}**`,
         ).catch(report);
     if (skipAutomation || (!enforce && m.inactive)) return;
+    const target = ranks[mapped];
+    const manual = manualRank(guild, member.roles.cache, target);
+    const review =
+      manual && (m.inactive || m.restore || !member.roles.cache.has(target))
+        ? m.inactive
+          ? "inactive"
+          : mapped
+        : null;
+    if ((m.review || null) !== review) {
+      if (review)
+        await audit(
+          "Manual rank review required for <@" +
+            member.id +
+            "> — " +
+            review +
+            ". Check Discord access and rank assignments.",
+        );
+      store.set(key, { ...store.get(key), review });
+    }
+    // Staff handle rank changes for privileged members. Continue ordinary
+    // certification and Reservist sync when Discord permits those edits.
     const plan = rolePlan(member.roles.cache, profile, {
       ...options,
+      ranks: manual ? {} : options.ranks,
       restricted: m.inactive,
     });
     if (member.roles.cache.has(options.inactive) && !m.inactive && !m.restore)
@@ -220,7 +243,9 @@ export async function start(store) {
     ]) {
       for (const id of ids) {
         if (
-          blocked.includes(id) ||
+          roleMode(guild, id) !== "managed" ||
+          (Object.values(ranks).includes(id) &&
+            manualRank(guild, member.roles.cache, target)) ||
           protectedMember(member) ||
           !member.manageable
         )
@@ -390,18 +415,12 @@ export async function start(store) {
         throw Error("Invalid roles");
       }
       for (const id of ids) {
-        const r = guild.roles.cache.get(id);
-        if (
-          !r ||
-          id === guild.id ||
-          blocked.includes(id) ||
-          !r.editable ||
-          r.permissions.any([
-            P.Flags.Administrator,
-            P.Flags.ManageRoles,
-            P.Flags.ManageGuild,
-          ])
-        ) {
+        const mode = roleMode(guild, id);
+        if (mode === "manual") {
+          console.warn("RSQ manual rank (privileged permissions)", id);
+          continue;
+        }
+        if (mode !== "managed") {
           console.error(
             "RSQ check role position, Manage Roles and sensitive permissions for",
             id,
