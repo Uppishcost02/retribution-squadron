@@ -93,3 +93,9 @@ npm test -- tests/cov-db-warehouse-stock.test.ts tests/cov3-actions-logistics-wa
 ```
 
 Run offline tests in a clean shell with no production credentials. Use a staging server to verify actual Discord permissions, presence visibility, Supabase joins, role changes and Railway persistence before production.
+
+## Privileged Discord ranks
+
+A rank with Manage Roles, Manage Server or Administrator stays under staff control. RSQ logs its ID as a manual rank at startup and keeps ordinary ranks running. If the current or target rank is privileged, staff must finish the rank change in Discord. The bot does not grant or remove that rank. Keep Director and Admin above all bot roles.
+
+For manageable members, activity, website restrictions, recognition, certificate and Reservist processing continue under the existing policy. **Reservist does not revoke permissions from an Officer role.** Review the staff log and remove privileged access manually when appropriate. Server administrators, protected members and unmanageable members retain their existing exemptions. Privileged certificates, strip roles and Reservist still fail validation.
