@@ -79,3 +79,21 @@ export function validateHierarchy(guild, ids) {
   }
   return "";
 }
+
+// Discord permissions can change while connected. Re-evaluate before every write.
+export function roleMode(guild, id) {
+  const role = guild.roles.cache.get(id);
+  if (!role || id === guild.id || blocked.includes(id)) return "invalid";
+  if (role.permissions.any(["Administrator", "ManageRoles", "ManageGuild"])) {
+    return Object.values(ranks).includes(id) ? "manual" : "invalid";
+  }
+  return role.editable ? "managed" : "invalid";
+}
+
+export function manualRank(guild, held, target) {
+  // Keep the previous rank intact until staff complete a privileged transition.
+  return Object.values(ranks).some(
+    (id) =>
+      (id === target || held.has(id)) && roleMode(guild, id) !== "managed",
+  );
+}

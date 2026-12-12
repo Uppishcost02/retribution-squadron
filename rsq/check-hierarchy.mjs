@@ -116,3 +116,31 @@ test("preview can start without any obsolete role variables", () => {
   assert.equal(certificateMap("bad"), null);
   assert.deepEqual(certificateMap("{}"), {});
 });
+
+import { PermissionsBitField } from "discord.js";
+test("Officer keeps Manage Roles without preventing startup or becoming assignable", async () => {
+  const { roleMode, manualRank } = await import("./hierarchy.mjs");
+  const cache = new Map(
+    ids.map((id) => [
+      id,
+      { permissions: new PermissionsBitField(), editable: true },
+    ]),
+  );
+  const g = { id: "guild", roles: { cache } };
+  const officer = cache.get(ranks.officer);
+  assert.equal(roleMode(g, ranks.officer), "managed");
+  officer.permissions.add("ManageRoles");
+  assert.equal(roleMode(g, ranks.officer), "manual");
+  assert.equal(manualRank(g, new Set([ranks.officer]), ranks.recruit), true);
+  assert.equal(manualRank(g, new Set([ranks.recruit]), ranks.officer), true);
+  assert.equal(manualRank(g, new Set([ranks.recruit]), ranks.squadmate), false);
+  assert.equal(roleMode(g, ranks.recruit), "managed");
+  assert.equal(roleMode(g, admin), "invalid");
+  assert.equal(roleMode(g, director), "invalid");
+  cache.get(reservist).permissions.add("ManageRoles");
+  assert.equal(roleMode(g, reservist), "invalid");
+  officer.editable = false;
+  assert.equal(roleMode(g, ranks.officer), "manual");
+  officer.permissions.remove("ManageRoles");
+  assert.equal(roleMode(g, ranks.officer), "invalid");
+});
