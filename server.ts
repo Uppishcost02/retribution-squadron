@@ -1,4 +1,3 @@
-import { rsqStore, restricted } from './lib/rsq.js';
 
 import express from 'express';
 import type { Server } from 'node:http';
@@ -539,17 +538,6 @@ const apiLimiter = rateLimit({
     keyGenerator: (req) => ipKeyGenerator(getClientIp(req as express.Request)),
 });
 app.use('/api', apiLimiter);
-// Apply to existing signed sessions as well as new logins. Clear restricted session cookies.
-app.use('/api', (req,res,next) => {
-    if (!rsqStore) return next();
-    const token = credentialFromRequest(req.headers.authorization,req.headers.cookie,SESSION_COOKIE_IS_SECURE);
-    const session = token && verifyToken(token);
-    if (session && restricted(session.userId)) {
-        res.setHeader('Set-Cookie', clearSessionCookie(SESSION_COOKIE_IS_SECURE));
-        return res.status(403).json({message:'Inactive membership. Use /reactivate in Discord.'});
-    }
-    next();
-});
 
 // Body parsing goes BELOW the limiter. These mounts verify a token to choose a 128kb/10mb cap
 // and then buffer the body, so above it that work ran uncounted and a 429 still paid for the
@@ -1468,12 +1456,6 @@ export function registerCronJobs(cron: CronScheduler): void {
  * Every async step is non-blocking and non-fatal.
  */
 export function onServerListening(cron: CronScheduler): void {
-    if (rsqStore) {
-        const modulePath = '../rsq/bot.mjs';
-        void import(modulePath).then(m=>m.start(rsqStore)).catch((err:Error)=>{
-            log.error('RSQ bot startup failed', {kind:err.name});
-        });
-    }
     log.info('server running', { port });
     log.info('deployment timestamp', { timestamp: new Date().toISOString() });
     log.info('serving static files', { distPath });
