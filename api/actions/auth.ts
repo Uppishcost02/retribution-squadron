@@ -1,4 +1,3 @@
-import { restricted } from '../../lib/rsq.js';
 
 import * as db from '../../lib/db.js';
 import * as discord from '../../lib/discord.js';
@@ -337,7 +336,6 @@ export const authActions = {
                 user = { ...user, avatarUrl };
             }
 
-            if (restricted(user.id)) throw new Error('Inactive membership. Use /reactivate in Discord.');
             const token = signToken({ userId: user.id });
             // The self record returned at login must not carry admin-only fields
             // (adminNotes) or another-user's-eyes-only material. Strip with the
@@ -457,7 +455,6 @@ export const authActions = {
             rsiVerified,
         });
         if (!user) throw new Error("Failed to create user.");
-        if (restricted(user.id)) throw new Error('Inactive membership. Use /reactivate in Discord.');
         const token = signToken({ userId: user.id });
         return { ...user, token };
     },

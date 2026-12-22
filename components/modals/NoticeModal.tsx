@@ -75,7 +75,7 @@ const NoticeModal: React.FC<NoticeModalProps> = ({ isOpen, onClose, notice }) =>
 
     const handleSubmit = useCallback(async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!title.replace(/^\[Discord\] /i, '').trim() || !body.trim() || audience.length === 0) {
+        if (!title.trim() || !body.trim() || audience.length === 0) {
             addToast("Validation Error", <i className="fa-solid fa-triangle-exclamation"></i>, "bg-amber-500/10 text-amber-400 border-amber-500/50", { description: "Title, Body, and at least one Audience are required." });
             return;
         }
@@ -172,14 +172,6 @@ const NoticeModal: React.FC<NoticeModalProps> = ({ isOpen, onClose, notice }) =>
                         </div>
                     </div>
                 </div>
-
-                {audience.includes('Member') && !isEditing && (
-                    <label className="flex items-center gap-2 px-5 py-3 text-sm text-sky-200 bg-slate-950">
-                        <input type="checkbox" checked={/^\[Discord\] /i.test(title)}
-                            onChange={e => setTitle(current => e.target.checked ? '[Discord] ' + current : current.replace(/^\[Discord\] /i, ''))} />
-                        Cross-post to the members’ Discord channel when RSQ Command is live
-                    </label>
-                )}
 
                 {/* Footer */}
                 <div className="flex justify-end items-center p-4 bg-slate-900/50 border-t border-white/5 rounded-b-xl shrink-0 gap-3">
